@@ -42,7 +42,23 @@
 
 ## 安装与配置
 
-### 1. 打包
+### 方式 A：从插件市场或 git 源安装（推荐）
+
+插件已提交到 awesome-dsh-plugin 目录，收录后可在 **插件 → 插件市场** 搜索 `dsh-prompt-enhance` 一键安装；不等收录也可以直接用 git 源装：
+
+```bash
+dsh plugin --profile <你的 profile> add github:qingqingqinqin/dsh-prompt-enhance
+```
+
+装完刷新页面即可，**不需要手工改任何配置**：
+
+- `package.json` 声明了 `dsh.bundle.patch`，安装时 DSH 自动把 `prompt-enhance` 这一行加进 profile 的 bundle 列表，profile 自己的 `cordis.patch.yml` 保持 `[]` 不动。
+- 默认配置（`provider` / `model` 留空）会沿用会话当前模型，所以不填任何设置也能直接点。
+- `lib/` 预构建随仓库提交，且没有 `prepare` 脚本，安装期不会触发构建、不需要 `allowBuilds` 白名单。
+
+### 方式 B：本地打包安装（改过代码时）
+
+#### 1. 打包
 
 ```bash
 npm install          # 只装 peer/开发依赖，插件本身无 runtime 依赖

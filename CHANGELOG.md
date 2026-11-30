@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2
+- 发布形态定稿：`lib/` 预构建随仓库提交，移除 `prepare` 钩子 —— 从 git 源安装（`dsh plugin add github:qingqingqinqin/dsh-prompt-enhance`）不再触发构建脚本，无需 `allowBuilds` 白名单即可一键装上。
+- 包元数据补齐：`repository` / `bugs` / `homepage` / `author` / `engines` / `publishConfig` / 更多关键词，`docs/` 一并入包。
+- 新增 `assets/icon-180.png`（市场卡片图标）与 GitHub Release 产物附件。
+
 ## 0.8.1
 - 点击链路双通道：先 POST body，失败后退回 GET 查询串；状态轮询同样双通道。
 - 任务 id 改由客户端生成并随 kickoff 一起发出，kickoff 不再等超时（挂在队列里也照样成事）。
