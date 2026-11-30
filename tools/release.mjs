@@ -54,19 +54,32 @@ function gitToken() {
   return m[1].trim()
 }
 
+function tlsHint(e) {
+  if (/UNABLE_TO_VERIFY_LEAF_SIGNATURE|certificate/i.test(String(e?.cause?.code || e?.cause?.message || e?.message || ''))) {
+    return new Error('本机 TLS 被中间代理签发，node 的 fetch 不认系统证书。请用：node --use-system-ca tools/release.mjs <版本>')
+  }
+  return e
+}
+
 async function api(token, path, init = {}) {
-  const res = await fetch(path.startsWith('http') ? path : `https://api.github.com${path}`, {
-    ...init,
-    headers: {
-      authorization: `token ${token}`,
-      accept: 'application/vnd.github+json',
-      'user-agent': 'dsh-prompt-enhance-release',
-      'content-type': 'application/json',
-      ...(init.headers || {}),
-    },
-  })
+  const url = path.startsWith('http') ? path : `https://api.github.com${path}`
+  let res
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: {
+        authorization: `token ${token}`,
+        accept: 'application/vnd.github+json',
+        'user-agent': 'dsh-prompt-enhance-release',
+        'content-type': 'application/json',
+        ...(init.headers || {}),
+      },
+    })
+  } catch (e) {
+    throw tlsHint(e)
+  }
   const text = await res.text()
-  if (!res.ok) throw new Error(`${init.method || 'GET'} ${path} → ${res.status} ${text.slice(0, 300)}`)
+  if (!res.ok) throw new Error(`${init.method || 'GET'} ${url} → ${res.status} ${text.slice(0, 300)}`)
   return text.trim() ? JSON.parse(text) : {}
 }
 
@@ -112,8 +125,12 @@ execSync('npm pack --silent', { cwd: ROOT, encoding: 'utf8' }).trim()
 /* ---------------- 3. 提交 + push ---------------- */
 say('[4/7] 提交并推送')
 sh('git', ['add', '-A'])
-sh('git', ['-c', `user.name=${OWNER}`, '-c', `user.email=${OWNER}@users.noreply.github.com`,
-  'commit', '-m', `chore(release): v${next}`])
+try {
+  sh('git', ['-c', `user.name=${OWNER}`, '-c', `user.email=${OWNER}@users.noreply.github.com`,
+    'commit', '-m', `chore(release): v${next}`])
+} catch (e) {
+  say('    （工作区已干净，跳过提交）')
+}
 const token = gitToken()
 execFileSync('git', ['push', `https://${OWNER}:${token}@github.com/${OWNER}/${REPO}.git`, 'HEAD:refs/heads/main'],
   { cwd: ROOT, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_TERMINAL_PROMPT: '0' }, stdio: 'pipe' })
@@ -128,10 +145,15 @@ const release = await api(token, `/repos/${OWNER}/${REPO}/releases`, {
   body: JSON.stringify({ tag_name: `v${next}`, name: `v${next}`, body: desc, draft: false, prerelease: false }),
 })
 const blob = readFileSync(join(ROOT, tgz))
-const up = await fetch(
-  `https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${release.id}/assets?name=${tgz}`,
-  { method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/gzip', 'user-agent': 'dsh-prompt-enhance-release' }, body: blob },
-)
+let up
+try {
+  up = await fetch(
+    `https://uploads.github.com/repos/${OWNER}/${REPO}/releases/${release.id}/assets?name=${tgz}`,
+    { method: 'POST', headers: { authorization: `token ${token}`, 'content-type': 'application/gzip', 'user-agent': 'dsh-prompt-enhance-release' }, body: blob },
+  )
+} catch (e) {
+  throw tlsHint(e)
+}
 say(`    ${release.html_url} | asset ${up.status}`)
 
 /* ---------------- 5. 市场条目 ---------------- */
