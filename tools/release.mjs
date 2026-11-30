@@ -12,7 +12,7 @@
  * GitHub 凭证：优先 process.env.GITHUB_TOKEN，其次 `git credential fill`（host=github.com）。
  * 注意本机全局 git 配置把 github.com 改写到 ghfast.top 镜像，push 必须显式带 token URL。
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, execSync } from 'node:child_process'
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,10 +30,17 @@ const target = argv.find(a => !a.startsWith('--'))
 const DRY = flags.has('--dry-run')
 const YES = flags.has('--yes')
 
-const sh = (cmd, args, opts = {}) =>
-  execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: opts.quiet ? 'pipe' : 'inherit', ...opts })
-  .toString?.() ?? ''
+// Windows 上 npm 只能经 shell 调用（npm.cmd + execFileSync 会 EINVAL）；
+// git 反过来必须不开 shell，否则带空格的提交信息会被拆开。
+const sh = (cmd, args, opts = {}) => {
+  const out = execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8', stdio: opts.quiet ? 'pipe' : 'inherit', ...opts })
+  return out ? String(out) : ''
+}
 const shq = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: 'utf8' }).trim()
+const npm = (line, opts = {}) => {
+  const out = execSync(`npm ${line}`, { cwd: ROOT, encoding: 'utf8', stdio: opts.quiet ? 'pipe' : 'inherit' })
+  return out ? String(out) : ''
+}
 const say = (...a) => console.log(...a)
 const die = (msg) => { console.error(`✗ ${msg}`); process.exit(1) }
 
@@ -77,7 +84,8 @@ if (['patch', 'minor', 'major'].includes(target)) {
       : `${maj + 1}.0.0`
 }
 if (!/^\d+\.\d+\.\d+$/.test(next)) die(`版本号不合法：${next}`)
-if (next === current) die(`版本没变化（当前已是 ${current}）`)
+// 上一次跑挂在中途时 package.json 已经 bump 过了：--resume 允许从当前版本继续。
+if (next === current && !flags.has('--resume')) die(`版本没变化（当前已是 ${current}）；如果是上次中断后继续，加 --resume`)
 
 const dirty = shq('git', ['status', '--porcelain'])
 if (dirty && !DRY) say(`! 工作区有未提交改动，会一并收进本次提交：\n${dirty}`)
@@ -89,17 +97,17 @@ if (DRY) { say('计划：bump → build → test → pack → commit → push �
 pkg.version = next
 writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
 say('\n[1/7] 构建')
-sh('npm', ['run', 'build', '--silent'], { stdio: 'pipe' })
+npm('run build --silent', { quiet: true })
 
 say('[2/7] 测试')
-const t = sh('npm', ['test'], { stdio: 'pipe' })
+const t = npm('test', { quiet: true })
 if (!/: ok/.test(t)) die(`测试未全绿：\n${t.slice(-800)}`)
 say(`    ${(t.match(/.*: ok.*/g) || []).length} 个套件通过`)
 
 say('[3/7] 打包')
 const tgz = `dsh-prompt-enhance-${next}.tgz`
 rmSync(join(ROOT, tgz), { force: true })
-shq('npm', ['pack', '--silent'])
+execSync('npm pack --silent', { cwd: ROOT, encoding: 'utf8' }).trim()
 
 /* ---------------- 3. 提交 + push ---------------- */
 say('[4/7] 提交并推送')
@@ -150,24 +158,34 @@ try {
   } catch (e) {
     if (!/404/.test(e.message)) throw e
   }
+  // 已有未合并的市场 PR 时只追加版本评论，不再开重复 PR。
+  const openPrs = await api(token, `/repos/${UPSTREAM}/pulls?state=open&per_page=100`)
+  const mine = (openPrs.items || []).find(p => (p.head?.ref || '').includes(REPO) || (p.title || '').includes(REPO))
   if (existing) {
     const cur = Buffer.from(existing.content, 'base64').toString('utf8')
     if (cur === entry) market = `已存在且一致（${existing.html_url}）`
     else market = `条目已存在但内容不同，需人工确认后更新：${existing.html_url}`
+  } else if (mine) {
+    await api(token, `/repos/${UPSTREAM}/issues/${mine.number}/comments`, {
+      method: 'POST',
+      body: JSON.stringify({ body: `版本更新到 v${next}：https://github.com/${OWNER}/${REPO}/releases/tag/v${next}（条目 url 指向仓库主分支，安装不受影响）` }),
+    })
+    market = `复用开放 PR #${mine.number}（已追加 v${next} 评论）：${mine.html_url}`
   } else {
     const branch = `release-${REPO}-v${next}`
-    const mine = `refs/heads/${branch}`
+    const mineRepo = UPSTREAM.split('/')[1]
+    const fork = `${OWNER}/${mineRepo}`
     let have = true
-    try { await api(token, `/repos/${OWNER}/${UPSTREAM.split('/')[1]}/git/ref/heads/main`) } catch { have = false }
+    try { await api(token, `/repos/${fork}`) } catch { have = false }
     if (!have) {
       await api(token, `/repos/${UPSTREAM}/forks`, { method: 'POST', body: JSON.stringify({ default_branch_only: true }) })
       for (let i = 0; i < 20; i++) {
         await new Promise(r => setTimeout(r, 3000))
-        try { await api(token, `/repos/${OWNER}/${UPSTREAM.split('/')[1]}`); break } catch {}
+        try { await api(token, `/repos/${fork}`); break } catch {}
       }
     }
-    try { await api(token, `/repos/${OWNER}/${UPSTREAM.split('/')[1]}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: mine, sha: base }) }) } catch {}
-    await api(token, `/repos/${OWNER}/${UPSTREAM.split('/')[1]}/contents/${ENTRY_PATH}`, {
+    try { await api(token, `/repos/${fork}/git/refs`, { method: 'POST', body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: base }) }) } catch {}
+    await api(token, `/repos/${fork}/contents/${ENTRY_PATH}`, {
       method: 'PUT',
       body: JSON.stringify({
         message: `Update ${OWNER}/${REPO} to v${next}`,

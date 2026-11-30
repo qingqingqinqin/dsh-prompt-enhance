@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3
+- 新增 `tools/release.mjs`：一条命令完成 构建 → 三套测试 → 打包 → 提交 → push → GitHub Release + tgz → 市场条目同步，并输出固定字段的发布报告。
+- 新增 `docs/release.md`：发布纪律、市场门槛（仓库满 1 天）、git 镜像劫持与 pnpm 白名单两个坑的处理方式。
+- 市场条目同步加了去重：已有未合并 PR 时只追加版本评论，不再重复开 PR。
+- 运行时逻辑无改动。
+
 ## 0.8.2
 - 发布形态定稿：`lib/` 预构建随仓库提交，移除 `prepare` 钩子 —— 从 git 源安装（`dsh plugin add github:qingqingqinqin/dsh-prompt-enhance`）不再触发构建脚本，无需 `allowBuilds` 白名单即可一键装上。
 - 包元数据补齐：`repository` / `bugs` / `homepage` / `author` / `engines` / `publishConfig` / 更多关键词，`docs/` 一并入包。
