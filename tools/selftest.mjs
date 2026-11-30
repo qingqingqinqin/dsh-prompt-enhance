@@ -44,6 +44,85 @@ const requireShim = (id) => {
   throw new Error(`unexpected require(${id})`)
 }
 
+/**
+* Minimal XMLHttpRequest stand-in. The enhance transport rides XHR, so the
+* harness routes it through the same stub table as fetch.
+*/
+class FakeXHR {
+  constructor() {
+    this.status = 0
+    this.responseText = ''
+    this.timeout = 0
+    this.headers = {}
+  }
+  open(method, url) {
+    this.method = method
+    this.url = url
+  }
+  setRequestHeader(name, value) {
+    this.headers[name] = value
+  }
+  send(body) {
+    Promise.resolve(globalThis.fetch(this.url, { method: this.method, body, headers: this.headers }))
+      .then(async (response) => {
+        this.status = response.status ?? 200
+        this.responseText = JSON.stringify(await response.json())
+        this.onload?.()
+      })
+      .catch(() => this.onerror?.())
+  }
+}
+globalThis.XMLHttpRequest = FakeXHR
+// The stub must exist before the module body runs: the plugin captures the
+// `fetch` it is handed at load time, exactly as it does in the browser.
+let enhancePayload = { ok: true, text: '请编写一个可直接运行的网页，包含结构、样式与交互。', totals: { calls: 4, inputTokens: 1500, outputTokens: 900 } }
+let stateCalls = 0
+let enhanceCalls = 0
+let settingsCalls = 0
+// Filled from DEFAULT_CONFIG further down, once that table is defined.
+const settingsValue = {}
+const posted = []
+// Answers the status route hands back, in order; each test pushes what its call should return.
+const pending = []
+
+globalThis.fetch = async (url, init) => {
+  if (url === '/api/dsh-prompt-enhance/state') {
+    assert.ok(init.method === undefined || init.method === 'GET')
+    stateCalls += 1
+    return { ok: true, json: async () => ({ ok: true, config: stateConfig, usage: stateUsage }) }
+  }
+  if (url === '/api/dsh-prompt-enhance/settings') {
+    assert.ok(init.method === undefined || init.method === 'GET')
+    settingsCalls += 1
+    return {
+      ok: true,
+      json: async () => ({
+        ok: true,
+        available: true,
+        ns: 'prompt-enhance',
+        revision: 3,
+        value: settingsValue,
+        base: settingsValue,
+        providers: [{ id: 'aliyun', models: [{ id: 'deepseek-v4.1-flash-1017', name: 'Flash' }] }],
+        session: { provider: 'aliyun', model: 'deepseek-v4.1-flash-1017' },
+      }),
+    }
+  }
+  if (url === '/api/dsh-prompt-enhance/enhance') {
+    // The draft rides a path segment, base64url-packed.
+    assert.equal(init.method, 'POST')
+    enhanceCalls += 1
+    posted.push(JSON.parse(init.body))
+    return { ok: true, json: async () => ({ ok: true, job: 'j1', pollMs: 1 }) }
+  }
+  if (url === '/api/dsh-prompt-enhance/enhance-status') {
+    assert.equal(init.method, 'POST')
+    const answer = pending.shift() ?? enhancePayload
+    return { ok: true, json: async () => ({ ok: true, state: 'done', payload: answer }) }
+  }
+  throw new Error(`unexpected url ${url}`)
+}
+
 // eslint-disable-next-line no-new-func
 new Function('window', 'document', 'navigator', source)(globalThis.window, globalThis.document, globalThis.navigator)
 assert.ok(boot !== undefined, 'module loader received the plugin entry')
@@ -115,46 +194,9 @@ const DEFAULT_CONFIG = {
   usageInTooltip: true,
   showWhenEmpty: false,
 }
+Object.assign(settingsValue, DEFAULT_CONFIG, { maxInputChars: 6000 })
 let stateConfig = { ...DEFAULT_CONFIG }
 let stateUsage = { calls: 3, failures: 0, inputTokens: 1200, outputTokens: 600, updatedAt: null, byModel: {} }
-let enhancePayload = { ok: true, text: '请编写一个可直接运行的网页，包含结构、样式与交互。', totals: { calls: 4, inputTokens: 1500, outputTokens: 900 } }
-let stateCalls = 0
-let enhanceCalls = 0
-let settingsCalls = 0
-const settingsValue = { ...DEFAULT_CONFIG, maxInputChars: 6000 }
-const posted = []
-
-globalThis.fetch = async (url, init) => {
-  if (url === '/dsh-prompt-enhance/state') {
-    assert.ok(init.method === undefined || init.method === 'GET')
-    stateCalls += 1
-    return { ok: true, json: async () => ({ ok: true, config: stateConfig, usage: stateUsage }) }
-  }
-  if (url === '/dsh-prompt-enhance/settings') {
-    assert.ok(init.method === undefined || init.method === 'GET')
-    settingsCalls += 1
-    return {
-      ok: true,
-      json: async () => ({
-        ok: true,
-        available: true,
-        ns: 'prompt-enhance',
-        revision: 3,
-        value: settingsValue,
-        base: settingsValue,
-        providers: [{ id: 'aliyun', models: [{ id: 'deepseek-v4.1-flash-1017', name: 'Flash' }] }],
-        session: { provider: 'aliyun', model: 'deepseek-v4.1-flash-1017' },
-      }),
-    }
-  }
-  if (url === '/dsh-prompt-enhance/enhance') {
-    assert.equal(init.method, 'POST')
-    enhanceCalls += 1
-    posted.push(JSON.parse(init.body))
-    return { ok: true, json: async () => enhancePayload }
-  }
-  throw new Error(`unexpected url ${url}`)
-}
 
 plugin.apply(ctx)
 assert.equal(ctx.captured.name, 'conversation.input.right')
@@ -204,7 +246,8 @@ assert.ok(idle.props['aria-label'].includes('累计 ↑1.2k ↓600'), 'usage tot
 await face.enhance()
 await settle()
 assert.equal(enhanceCalls, 1)
-assert.deepEqual(posted[0], { text: '帮我写个网页，要能跑' })
+assert.deepEqual({ text: posted[0].text }, { text: '帮我写个网页，要能跑' })
+assert.ok(typeof posted[0].job === 'string' && posted[0].job.length >= 4, 'kickoff carries a job id')
 assert.equal(draft, '请编写一个可直接运行的网页，包含结构、样式与交互。')
 assert.equal(face.getSnapshot().enhanced, true)
 assert.equal(face.getSnapshot().totals.calls, 4, 'totals come back with the response')

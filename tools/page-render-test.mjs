@@ -82,7 +82,7 @@ for (let pass = 0; pass < 8; pass += 1) {
 const flat = text(tree)
 const problems = []
 if (calls.length < 2) problems.push(`expected both routes to be fetched, got ${calls.length}`)
-if (!calls.some((call) => call.url.endsWith('/dsh-prompt-enhance/settings'))) problems.push('settings route not fetched')
+if (!calls.some((call) => call.url.endsWith('/api/dsh-prompt-enhance/settings'))) problems.push('settings route not fetched')
 if (!flat.includes('启用增强按钮')) problems.push('boolean row missing')
 if (!flat.includes('输入字符上限')) problems.push('number row missing')
 if (!flat.includes('1.2k') && !flat.includes('1234')) problems.push('usage totals missing')

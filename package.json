@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-enhance",
-  "version": "0.3.0",
+  "version": "0.8.1",
   "type": "module",
   "description": "WorkBuddy-style prompt enhancement button for the DSH composer",
   "keywords": [

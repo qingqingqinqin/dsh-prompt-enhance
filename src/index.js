@@ -46,16 +46,19 @@ export const Config = makeConfig(z)
 export { resolveSettings }
 
 /** The enhancement route. */
-export const ROUTE_PATH = '/dsh-prompt-enhance/enhance'
+export const ROUTE_PATH = '/api/dsh-prompt-enhance/enhance'
+
+/** Poll route for one running enhancement: the job id rides the path, never a query. */
+export const STATUS_PATH = '/api/dsh-prompt-enhance/enhance-status'
 
 /** The live settings + usage totals route. */
-export const STATE_PATH = '/dsh-prompt-enhance/state'
+export const STATE_PATH = '/api/dsh-prompt-enhance/state'
 
 /** The usage reset route. */
-export const USAGE_RESET_PATH = '/dsh-prompt-enhance/usage/reset'
+export const USAGE_RESET_PATH = '/api/dsh-prompt-enhance/usage/reset'
 
 /** The settings read/write route behind this plugin's settings page. */
-export const SETTINGS_PATH = '/dsh-prompt-enhance/settings'
+export const SETTINGS_PATH = '/api/dsh-prompt-enhance/settings'
 
 /** Re-exported so tests and the page share one list. */
 export { SETTING_KEYS } from './settings.js'
@@ -274,17 +277,63 @@ export function apply(ctx, config) {
     return true
   }
 
+  // Traffic probe. The browser cannot tell us whether a click's POST left
+  // the page, so the Host counts what actually arrived: `requests` rises even
+  // when the model call later fails or is aborted, `inflight` shows a call
+  // still running, and `lastCode` is the outcome of the most recent one.
+  const probe = { requests: 0, state: 0, inflight: 0, lastCode: '' }
+
+  // One enhancement is a job, not a long-held response: the browser's request
+  // returns the job id at once and the page polls for the answer. A response
+  // that stays open for the length of a model call is exactly what a busy
+  // same-origin page drops.
+  const jobs = new Map()
+  const JOB_TTL_MS = 10 * 60 * 1000
+  let jobSeq = 0
+  const pruneJobs = () => {
+    const cutoff = Date.now() - JOB_TTL_MS
+    for (const [id, entry] of jobs) if (entry.at < cutoff) jobs.delete(id)
+  }
+
   const enhanceRoute = {
     kind: 'exact',
     path: ROUTE_PATH,
     handler: async (req, res) => {
-      if (!guard(req, res, 'POST')) return
-      let body
-      try {
-        body = await readJsonBody(req)
-      } catch {
-        writeJson(res, 413, { ok: false, code: 'body_too_large', message: 'request body too large' })
+      // GET with `?text=` is the fallback transport: some in-page HTTP layers
+      // drop cross-plugin POSTs, while a plain same-origin GET always lands.
+      if (!isLoopbackRequest(req)) {
+        writeJson(res, 403, { ok: false, code: 'forbidden', message: 'loopback-only route' })
         return
+      }
+      if (req.method !== 'POST' && req.method !== 'GET') {
+        writeJson(res, 405, { ok: false, code: 'method_not_allowed', message: `method not allowed: ${req.method}` })
+        return
+      }
+      probe.requests += 1
+      pruneJobs()
+      await serveEnhance(req, res)
+    },
+  }
+
+  /** The enhance body, split out so the probe brackets every exit path. */
+  const serveEnhance = async (req, res, pathText) => {
+      let body
+      if (typeof pathText === 'string') {
+        body = { text: pathText }
+      } else if (req.method === 'GET') {
+        // The draft arrives base64url-encoded in `?text=`, next to the job id the
+        // page chose. Every browser call has to stay on an exact route with a
+        // query: a path segment or a custom header never reaches the handler.
+        const query = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+        const packed = query.get('text') ?? ''
+        body = { text: unpackDraft(packed) }
+      } else {
+        try {
+          body = await readJsonBody(req)
+        } catch {
+          writeJson(res, 413, { ok: false, code: 'body_too_large', message: 'request body too large' })
+          return
+        }
       }
       const settings = resolveSettings(config)
       if (!settings.enabled) {
@@ -311,26 +360,48 @@ export function apply(ctx, config) {
         writeJson(res, 503, { ok: false, code: 'no_model', message: target.error })
         return
       }
-      try {
-        const result = await enhance(ctx, target, text, settings)
-        let totals
-        if (settings.trackUsage) {
-          try {
-            const ledger = await recordUsage({
-              provider: target.provider,
-              model: target.model,
-              inputChars: text.length,
-              outputChars: result.text.length,
-              inputTokens: result.usage.inputTokens,
-              outputTokens: result.usage.outputTokens,
-              ok: true,
-            })
-            totals = summarize(ledger)
-          } catch (error) {
-            ctx.logger?.warn?.(`prompt-enhance: usage ledger write failed: ${error instanceof Error ? error.message : String(error)}`)
-          }
+      const wanted = typeof body?.job === 'string'
+        ? body.job
+        : new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('job') ?? ''
+      const job = /^[A-Za-z0-9_-]{4,64}$/.test(wanted) ? wanted : `j${++jobSeq}`
+      jobs.set(job, { state: 'running', at: Date.now() })
+      probe.inflight += 1
+      void runJob(job, target, text, settings)
+      writeJson(res, 200, { ok: true, job, pollMs: 600 })
+  }
+
+  /**
+   * Run one enhancement to completion and park its answer in the job table.
+   * @param job - the id handed to the page.
+   * @param target - resolved provider/model.
+   * @param text - the draft to enhance.
+   * @param settings - the live settings snapshot for this call.
+   */
+  const runJob = async (job, target, text, settings) => {
+    try {
+      const result = await enhance(ctx, target, text, settings)
+      let totals
+      if (settings.trackUsage) {
+        try {
+          const ledger = await recordUsage({
+            provider: target.provider,
+            model: target.model,
+            inputChars: text.length,
+            outputChars: result.text.length,
+            inputTokens: result.usage.inputTokens,
+            outputTokens: result.usage.outputTokens,
+            ok: true,
+          })
+          totals = summarize(ledger)
+        } catch (error) {
+          ctx.logger?.warn?.(`prompt-enhance: usage ledger write failed: ${error instanceof Error ? error.message : String(error)}`)
         }
-        writeJson(res, 200, {
+      }
+      probe.lastCode = 'ok'
+      jobs.set(job, {
+        state: 'done',
+        at: Date.now(),
+        payload: {
           ok: true,
           text: result.text,
           provider: target.provider,
@@ -338,29 +409,58 @@ export function apply(ctx, config) {
           modelSource: target.source,
           usage: result.usage,
           ...(totals === undefined ? {} : { totals }),
-        })
-      } catch (error) {
-        const code = typeof error?.code === 'string' ? error.code : 'unknown'
-        const message = error instanceof Error ? error.message : String(error)
-        ctx.logger?.warn?.(`prompt-enhance: ${code}: ${message}`)
-        if (settings.trackUsage) {
-          try {
-            await recordUsage({
-              provider: target.provider,
-              model: target.model,
-              inputChars: text.length,
-              outputChars: 0,
-              inputTokens: 0,
-              outputTokens: 0,
-              ok: false,
-              code,
-            })
-          } catch {
-            // The failure being recorded is already the answer; a ledger miss must not mask it.
-          }
+        },
+      })
+    } catch (error) {
+      const code = typeof error?.code === 'string' ? error.code : 'unknown'
+      const message = error instanceof Error ? error.message : String(error)
+      probe.lastCode = code
+      ctx.logger?.warn?.(`prompt-enhance: ${code}: ${message}`)
+      if (settings.trackUsage) {
+        try {
+          await recordUsage({
+            provider: target.provider,
+            model: target.model,
+            inputChars: text.length,
+            outputChars: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            ok: false,
+            code,
+          })
+        } catch {
+          // The failure being recorded is already the answer; a ledger miss must not mask it.
         }
-        writeJson(res, 502, { ok: false, code, message })
       }
+      jobs.set(job, { state: 'error', at: Date.now(), payload: { ok: false, code, message } })
+    } finally {
+      probe.inflight -= 1
+    }
+  }
+
+  const statusRoute = {
+    // Exact, with the job id in a POST body. On the app's page a path segment
+    // this plugin did not register answers 401 and a query string never gets an
+    // answer at all, so a body is the only carrier left.
+    kind: 'exact',
+    path: STATUS_PATH,
+    handler: async (req, res) => {
+      if (!guard(req, res, 'POST')) return
+      pruneJobs()
+      let asked
+      try {
+        asked = await readJsonBody(req)
+      } catch {
+        writeJson(res, 413, { ok: false, code: 'body_too_large', message: 'request body too large' })
+        return
+      }
+      const job = typeof asked?.job === 'string' ? asked.job : ''
+      const entry = jobs.get(job)
+      if (entry === undefined) {
+        writeJson(res, 404, { ok: false, code: 'unknown_job', message: 'unknown job id' })
+        return
+      }
+      writeJson(res, 200, entry.state === 'running' ? { ok: true, state: 'running' } : { ok: true, state: entry.state, payload: entry.payload })
     },
   }
 
@@ -369,6 +469,7 @@ export function apply(ctx, config) {
     path: STATE_PATH,
     handler: async (req, res) => {
       if (!guard(req, res, 'GET')) return
+      probe.state += 1
       const settings = resolveSettings(config)
       let usage
       try {
@@ -390,6 +491,7 @@ export function apply(ctx, config) {
           showWhenEmpty: settings.showWhenEmpty,
         },
         usage,
+        probe: { ...probe },
       })
     },
   }
@@ -508,6 +610,7 @@ export function apply(ctx, config) {
   }
 
   ctx.effect(() => ctx.webServer.register(enhanceRoute), 'prompt-enhance: enhance route')
+  ctx.effect(() => ctx.webServer.register(statusRoute), 'prompt-enhance: status route')
   ctx.effect(() => ctx.webServer.register(stateRoute), 'prompt-enhance: state route')
   ctx.effect(() => ctx.webServer.register(resetRoute), 'prompt-enhance: usage reset route')
   ctx.effect(() => ctx.webServer.register(settingsRoute), 'prompt-enhance: settings route')

@@ -25,3 +25,15 @@
 ## 回滚
 
 安装前的 profile 备份在 `~/.dsh/backup-<时间戳>/`（`package.json` + `pnpm-lock.yaml`）。把这两个文件放回 `~/.dsh/profiles/desktop/` 即可，随后重启 DSH。
+
+## 点按钮没反应 / 一直转圈
+
+现象：按钮变 spinner 很久，最后「增强失败」，`/api/dsh-prompt-enhance/state` 的 `probe.requests` 不增长。
+
+排查顺序：
+1. `curl -s http://127.0.0.1:<port>/api/dsh-prompt-enhance/state` 看 `probe`。`requests` 一直是 0 说明请求没到宿主，问题在页面到宿主的通道，不在插件逻辑。
+2. 同一路径用 curl 直接打：`curl -s "http://127.0.0.1:<port>/api/dsh-prompt-enhance/enhance?text=5L2g5aW9"` 应返回 `{"ok":true,"job":...}`。curl 通、页面不通 = 页面侧通道问题。
+3. 页面上别的插件（`/dsh-whale/*`、`/dsh-purge/rewind`、`/sidebar/api/*`）若同样 60s 无响应，说明同源连接被长轮询占满，或页面请求被中转层丢弃。
+4. 用 `?pe=debug` 打开页面，按钮 tooltip 会带上 `[d<草稿长> r<ready> p<pending> s<常显> en<启用> m<上限> e<错误> t<最后一次传输结果>]`，`t:` 段直接告诉你走的是哪个方法、哪个 URL、结果如何。
+
+已知：同一页面上「带查询串」的请求可能拿不到响应；0.8.x 因此在 POST body 与 GET 查询串之间双通道重试。
