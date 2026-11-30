@@ -48,7 +48,8 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "gen:prompts": "node tools/gen-prompts.mjs && node tools/build.mjs",
-    "test": "node tools/selftest.mjs && node tools/host-selftest.mjs && node tools/page-render-test.mjs"
+    "test": "node tools/selftest.mjs && node tools/host-selftest.mjs && node tools/page-render-test.mjs",
+    "release": "node tools/release.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5"
