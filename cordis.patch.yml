@@ -1,0 +1,4 @@
+# dsh-prompt-enhance: one enhancement row for the DSH composer.
+- insert:
+    - id: prompt-enhance
+      name: 'dsh-prompt-enhance'

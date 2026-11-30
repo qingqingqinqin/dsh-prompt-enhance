@@ -1,0 +1,46 @@
+{
+  "name": "dsh-prompt-enhance",
+  "version": "0.3.0",
+  "type": "module",
+  "description": "WorkBuddy-style prompt enhancement button for the DSH composer",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "prompt-engineering",
+    "prompt-enhance"
+  ],
+  "license": "MIT",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "gen:prompts": "node tools/gen-prompts.mjs && node tools/build.mjs",
+    "test": "node tools/selftest.mjs && node tools/host-selftest.mjs && node tools/page-render-test.mjs",
+    "prepare": "node tools/build.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.18.5"
+  },
+  "peerDependencies": {
+    "react": "^18.2.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web"
+    }
+  }
+}
