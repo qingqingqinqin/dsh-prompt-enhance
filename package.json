@@ -1,6 +1,6 @@
 {
   "name": "dsh-prompt-enhance",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "WorkBuddy-style prompt enhancement button for the DSH composer: rewrite the draft into a structured prompt in place, then send it or revert.",
   "keywords": [
     "dsh",
@@ -48,8 +48,7 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "gen:prompts": "node tools/gen-prompts.mjs && node tools/build.mjs",
-    "test": "node tools/selftest.mjs && node tools/host-selftest.mjs && node tools/page-render-test.mjs",
-    "prepare": "node tools/build.mjs"
+    "test": "node tools/selftest.mjs && node tools/host-selftest.mjs && node tools/page-render-test.mjs"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.5"
