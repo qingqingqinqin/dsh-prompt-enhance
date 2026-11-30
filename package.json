@@ -1,15 +1,36 @@
 {
   "name": "dsh-prompt-enhance",
   "version": "0.8.1",
-  "type": "module",
-  "description": "WorkBuddy-style prompt enhancement button for the DSH composer",
+  "description": "WorkBuddy-style prompt enhancement button for the DSH composer: rewrite the draft into a structured prompt in place, then send it or revert.",
   "keywords": [
     "dsh",
     "dsh-plugin",
+    "deepseek-harness",
     "prompt-engineering",
-    "prompt-enhance"
+    "prompt-enhance",
+    "composer",
+    "workbuddy"
   ],
   "license": "MIT",
+  "author": {
+    "name": "qingqingqinqin",
+    "url": "https://github.com/qingqingqinqin"
+  },
+  "homepage": "https://github.com/qingqingqinqin/dsh-prompt-enhance#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/qingqingqinqin/dsh-prompt-enhance.git"
+  },
+  "bugs": {
+    "url": "https://github.com/qingqingqinqin/dsh-prompt-enhance/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
@@ -21,7 +42,8 @@
     "cordis.patch.yml",
     "README.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "docs"
   ],
   "scripts": {
     "build": "node tools/build.mjs",
