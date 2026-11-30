@@ -181,8 +181,10 @@ try {
     if (!/404/.test(e.message)) throw e
   }
   // 已有未合并的市场 PR 时只追加版本评论，不再开重复 PR。
-  const openPrs = await api(token, `/repos/${UPSTREAM}/pulls?state=open&per_page=100`)
-  const mine = (openPrs.items || []).find(p => (p.head?.ref || '').includes(REPO) || (p.title || '').includes(REPO))
+  // 必须用 search：上游开着几千个 PR，列表接口前 100 条里根本翻不到自己的。
+  const found = await api(token,
+    `/search/issues?q=${encodeURIComponent(`repo:${UPSTREAM} is:pr is:open author:${OWNER} ${REPO}`)}&per_page=20`)
+  const mine = (found.items || []).find(p => (p.title || '').includes(REPO))
   if (existing) {
     const cur = Buffer.from(existing.content, 'base64').toString('utf8')
     if (cur === entry) market = `已存在且一致（${existing.html_url}）`
